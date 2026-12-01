@@ -6,16 +6,16 @@
  */
 
 $viewModel = $block->getViewModel();
-$strategyUrl = $block->escapeHtml($viewModel->getStrategyLink());
+$strategyUrl = $viewModel->getStrategyLink();
 ?>
 
 <?php if ($viewModel->isPending() && $strategyUrl && $viewModel->isStrategiesEnabled()): ?>
-    <?php
-    $antifraudStrategyUrl = $block->escapeHtml($viewModel->getAntifraudStrategyUrl());
-    ?>
     <div id="koin-modal-antifraud-strategy" style="display:none;">
         <div class="modal-content">
-            <iframe id="koin-modal-iframe" src="<?= $strategyUrl ?>" width="100%" height="100%" frameborder="0"></iframe>
+            <iframe id="koin-modal-iframe"
+                    src="<?= $escaper->escapeUrl($strategyUrl) ?>"
+                    referrerpolicy="no-referrer"
+                    style="border: 0; width: 100%; height: 100%;"></iframe>
         </div>
     </div>
 
@@ -23,7 +23,7 @@ $strategyUrl = $block->escapeHtml($viewModel->getStrategyLink());
         {
             "*": {
                 "Koin_Payment/js/success/antifraud-strategy": {
-                    "antifraudStrategyUrl": "<?= $antifraudStrategyUrl ?>"
+                    "antifraudStrategyUrl": "<?= $escaper->escapeJs($viewModel->getAntifraudStrategyUrl()) ?>"
                 }
             }
         }

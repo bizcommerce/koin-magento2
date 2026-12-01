@@ -357,7 +357,7 @@ class Antifraud extends \Magento\Framework\App\Helper\AbstractHelper
             }
 
             if ($strategyLink) {
-                $payment->setAdditionalInformation('koin_antifraud_strategy_link', $strategyLink);
+                $payment->setAdditionalInformation(HelperOrder::ANTIFRAUD_STRATEGY_LINK, $strategyLink);
                 if ($payment->getId()) {
                     $this->helperOrder->savePayment($payment);
                 }
@@ -474,7 +474,7 @@ class Antifraud extends \Magento\Framework\App\Helper\AbstractHelper
             if ($content && $response['status'] < 300) {
                 $status = $content['status'] ?? null;
                 if ($status && isset($content['score'])) {
-                    $strategyLink = $content['strategies'][0]['link'] ?? null;
+                    $strategyLink = $this->helperOrder->getStrategyLink($content['strategies'] ?? null);
                     $score = $content['score'];
                     $analysisType = $content['analysis_type'] ?? null;
                     $antifraudId = $content['id'] ?? null;

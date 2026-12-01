@@ -23,7 +23,9 @@ declare(strict_types=1);
 namespace Koin\Payment\ViewModel\Checkout\Success;
 
 use Koin\Payment\Helper\Data as HelperData;
+use Koin\Payment\Helper\Order as HelperOrder;
 use Magento\Checkout\Model\Session;
+use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
@@ -31,14 +33,13 @@ use Magento\Framework\UrlInterface;
 use Magento\Framework\View\Element\Block\ArgumentInterface;
 use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
+use Magento\Sales\Model\Order;
 use Psr\Log\LoggerInterface;
 
 class AntifraudStrategy implements ArgumentInterface
 {
-    private const ROUTE_CHECKOUT = 'checkout';
-    private const ROUTE_ORDER_VIEW = 'sales/order/view';
+    private const ACTION_ORDER_VIEW = 'sales_order_view';
     private const STRATEGY_ROUTE_PATH = 'koin/payment/antifraudstrategy';
-    private const PAYMENT_INFO_KEY = 'koin_antifraud_strategy_link';
 
     public function __construct(
         private Session                  $checkoutSession,
@@ -47,6 +48,8 @@ class AntifraudStrategy implements ArgumentInterface
         private OrderRepositoryInterface $orderRepository,
         private RequestInterface         $request,
         private LoggerInterface          $logger,
+        private HelperOrder              $helperOrder,
+        private CustomerSession          $customerSession,
         private ?OrderInterface          $order = null
     )
     {
@@ -58,15 +61,9 @@ class AntifraudStrategy implements ArgumentInterface
             return $this->order;
         }
 
-        $currentUrl = $this->urlBuilder->getCurrentUrl();
-
-        if (str_contains($currentUrl, self::ROUTE_ORDER_VIEW)) {
-            $this->order = $this->getOrderFromRequest();
-        }
-
-        if (!$this->order && str_contains($currentUrl, self::ROUTE_CHECKOUT)) {
-            $this->order = $this->getOrderFromCheckoutSession();
-        }
+        $this->order = $this->request->getFullActionName() === self::ACTION_ORDER_VIEW
+            ? $this->getOrderFromRequest()
+            : $this->getOrderFromCheckoutSession();
 
         return $this->order;
     }
@@ -80,7 +77,10 @@ class AntifraudStrategy implements ArgumentInterface
         }
 
         try {
-            return $this->orderRepository->get((int)$orderId);
+            $order = $this->orderRepository->get((int)$orderId);
+            $customerId = (int)$this->customerSession->getCustomerId();
+
+            return $customerId && $customerId === (int)$order->getCustomerId() ? $order : null;
         } catch (NoSuchEntityException $e) {
             $this->logger->warning('Order not found in repository', [
                 'order_id' => $orderId,
@@ -135,9 +135,9 @@ class AntifraudStrategy implements ArgumentInterface
             return '';
         }
 
-        $strategyLink = $payment->getAdditionalInformation(self::PAYMENT_INFO_KEY);
+        $strategyLink = $payment->getAdditionalInformation(HelperOrder::ANTIFRAUD_STRATEGY_LINK);
 
-        return $strategyLink ? (string)$strategyLink : '';
+        return $this->helperOrder->getStrategyLink(['link' => $strategyLink]) ?? '';
     }
 
     public function getAntifraudStrategyUrl(): string
@@ -160,6 +160,15 @@ class AntifraudStrategy implements ArgumentInterface
 
         if (!$order) {
             return false;
+        }
+
+        if ($order->getState() === Order::STATE_CANCELED) {
+            return false;
+        }
+
+        $payment = $order->getPayment();
+        if ($payment && $this->helperOrder->hasPaymentAntifraud($payment)) {
+            return !$this->helperOrder->isPaymentAntifraudResolved($payment);
         }
 
         $orderStatus = $order->getStatus();

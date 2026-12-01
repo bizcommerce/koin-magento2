@@ -46,6 +46,18 @@ class Order extends \Magento\Payment\Helper\Data
     const STATUS_DENIED = 'denied';
 
     const STATUS_REFUNDED = 'refunded';
+
+    public const PAYMENT_ANTIFRAUD_STATUS = 'koin_payment_antifraud_status';
+
+    public const ANTIFRAUD_STRATEGY_LINK = 'koin_antifraud_strategy_link';
+
+    private const PAYMENT_ANTIFRAUD_WAITING_STATUSES = [
+        Api::STATUS_OPENED,
+        Api::STATUS_UNKNOWN,
+        Api::STATUS_PENDING,
+        Api::STATUS_WAITING,
+    ];
+
     const DEFAULT_QRCODE_WIDTH = 400;
     const DEFAULT_QRCODE_HEIGHT = 400;
     const DEFAULT_EXPIRATION_TIME = 30;
@@ -482,11 +494,73 @@ class Order extends \Magento\Payment\Helper\Data
 
             $payment->setAdditionalInformation('status', $status);
             $payment->setIsTransactionClosed(false);
+
+            $payment = $this->updateAntifraudAdditionalInfo($payment, $content);
         } catch (\Exception $e) {
             $this->_logger->warning($e->getMessage());
         }
 
         return $payment;
+    }
+
+    public function updateAntifraudAdditionalInfo(Payment $payment, array $content): Payment
+    {
+        if ($payment->getMethod() !== CcConfigProvider::CODE) {
+            return $payment;
+        }
+
+        $antifraud = $content['antifraud'] ?? null;
+        if (!is_array($antifraud)) {
+            return $payment;
+        }
+
+        $status = $antifraud['status']['type'] ?? $antifraud['type'] ?? null;
+        if (is_string($status) && $status !== '') {
+            $payment->setAdditionalInformation(self::PAYMENT_ANTIFRAUD_STATUS, strtolower($status));
+        }
+
+        $strategyLink = $this->getStrategyLink($antifraud['strategies'] ?? null);
+        if ($strategyLink) {
+            $payment->setAdditionalInformation(self::ANTIFRAUD_STRATEGY_LINK, $strategyLink);
+        }
+
+        return $payment;
+    }
+
+    public function getStrategyLink(mixed $strategies): ?string
+    {
+        if (!is_array($strategies)) {
+            return null;
+        }
+
+        if (isset($strategies['type']) || isset($strategies['link'])) {
+            $strategies = [$strategies];
+        }
+
+        foreach ($strategies as $strategy) {
+            $link = is_array($strategy) ? ($strategy['link'] ?? null) : null;
+            if (is_string($link) && filter_var($link, FILTER_VALIDATE_URL) && stripos($link, 'https://') === 0) {
+                return $link;
+            }
+        }
+
+        return null;
+    }
+
+    public function hasPaymentAntifraud(Payment $payment): bool
+    {
+        return (bool) $payment->getAdditionalInformation(self::PAYMENT_ANTIFRAUD_STATUS);
+    }
+
+    public function isPaymentAntifraudResolved(Payment $payment): bool
+    {
+        $antifraudStatus = $payment->getAdditionalInformation(self::PAYMENT_ANTIFRAUD_STATUS);
+        if (in_array($antifraudStatus, [self::STATUS_APPROVED, self::STATUS_DENIED], true)) {
+            return true;
+        }
+
+        $paymentStatus = (string) $payment->getAdditionalInformation('status');
+        return !in_array($paymentStatus, self::PAYMENT_ANTIFRAUD_WAITING_STATUSES, true);
     }
 
     public function updateRequestAdditionalData(Payment $payment, array $additionalData): Payment
